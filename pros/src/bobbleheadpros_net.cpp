@@ -324,6 +324,56 @@ extern "C" REX_FUNC(__imp__NetDll_XNetQosListen) {
   BHNET_LOG("XNetQosListen");
 }
 
+// Pin the game's UDP socket to this instance's own IP instead of INADDR_ANY.
+// On one PC two instances would otherwise collide on the same port; binding to
+// the distinct advertised IP (e.g. 127.0.0.1 vs 127.0.0.2) lets loopback
+// deliver peer traffic. On real machines this just binds the LAN address.
+// NetDll_bind(caller r3, socket r4, sockaddr* r5, namelen r6)
+extern "C" REX_FUNC(__imp__NetDll_bind) {
+  if (Online() && ctx.r5.u32) {
+    uint8_t* sa = base + ctx.r5.u32;
+    uint16_t fam = uint16_t((sa[0] << 8) | sa[1]);
+    if (fam == 2 /*AF_INET*/) {
+      uint16_t port = uint16_t((sa[2] << 8) | sa[3]);
+      StoreBE32(sa + 4, State().local_ip);
+      BHNET_LOG("NetDll_bind -> {}:{}", FormatIp(State().local_ip), port);
+    }
+  }
+  BHNET_ORIGINAL(__imp__NetDll_bind);
+  original(ctx, base);
+}
+
+// Trace UDP so we can see the peer handshake. NetDll_sendto(caller r3, socket
+// r4, buf r5, len r6, flags r7, to* r8, tolen r9).
+extern "C" REX_FUNC(__imp__NetDll_sendto) {
+  if (Online() && ctx.r8.u32) {
+    static std::atomic<uint32_t> n{0};
+    if ((n++ % 60) == 0) {
+      uint8_t* sa = base + ctx.r8.u32;
+      uint16_t port = uint16_t((sa[2] << 8) | sa[3]);
+      BHNET_LOG("sendto {}:{} ({} bytes) #{}", FormatIp(LoadBE32(sa + 4)), port,
+                (uint32_t)ctx.r6.u32, (uint32_t)n);
+    }
+  }
+  BHNET_ORIGINAL(__imp__NetDll_sendto);
+  original(ctx, base);
+}
+
+// NetDll_recvfrom(caller r3, socket r4, buf r5, len r6, flags r7, from* r8, fromlen* r9).
+extern "C" REX_FUNC(__imp__NetDll_recvfrom) {
+  BHNET_ORIGINAL(__imp__NetDll_recvfrom);
+  original(ctx, base);
+  if (Online() && (int32_t)ctx.r3.u32 > 0 && ctx.r8.u32) {
+    static std::atomic<uint32_t> n{0};
+    if ((n++ % 60) == 0) {
+      uint8_t* sa = base + ctx.r8.u32;
+      uint16_t port = uint16_t((sa[2] << 8) | sa[3]);
+      BHNET_LOG("recvfrom {}:{} ({} bytes) #{}", FormatIp(LoadBE32(sa + 4)), port,
+                (uint32_t)ctx.r3.u32, (uint32_t)n);
+    }
+  }
+}
+
 //----------------------------------------------------------------------------
 // Local matchmaking (Stage 1).
 //
