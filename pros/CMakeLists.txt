@@ -14,6 +14,7 @@ include(generated/rexglue.cmake)
 set(BOBBLEHEADPROS_SOURCES
     src/main.cpp
     src/trace_hooks.cpp
+    src/bobbleheadpros_net.cpp
 )
 
 if(WIN32)
@@ -44,6 +45,11 @@ if(ANDROID)
         IMPORTED_LOCATION "${REXGLUE_HOST_TOOL}"
         IMPORTED_LOCATION_RELEASE "${REXGLUE_HOST_TOOL}"
         IMPORTED_LOCATION_DEBUG "${REXGLUE_HOST_TOOL}")
+endif()
+
+# Host-side Winsock, used by the online/XNet layer (bobbleheadpros_net.cpp).
+if(WIN32)
+    target_link_libraries(bobbleheadpros PRIVATE ws2_32)
 endif()
 
 # Default settings, read by the runtime from the executable's folder.

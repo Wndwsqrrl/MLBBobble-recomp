@@ -46,6 +46,9 @@
 "0x8229D288" = { size = 0x8 }
 "0x8229D290" = { size = 0x8 }
 "0x8229D298" = { size = 0x8 }
+# Online (Xbox LIVE) path: vtable adjustor thunk reached via bctrl; analysis
+# missed it (crashed entering Xbox LIVE at 0x8229D2A0).
+"0x8229D2A0" = { size = 0x8 }
 "0x8229DA58" = { size = 0x18 }
 "0x8229E718" = { size = 0x8 }
 "0x8229F428" = { size = 0x8 }
