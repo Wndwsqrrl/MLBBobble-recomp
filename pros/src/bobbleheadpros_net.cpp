@@ -22,7 +22,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <string>
 
 #if defined(_WIN32)
@@ -320,4 +322,192 @@ extern "C" REX_FUNC(__imp__NetDll_XNetQosListen) {
   if (!Online()) return original(ctx, base);
   ctx.r3.u64 = 0;  // success
   BHNET_LOG("XNetQosListen");
+}
+
+//----------------------------------------------------------------------------
+// Local matchmaking (Stage 1).
+//
+// Pros matchmakes through the XGI app's XSessionCreate/XSessionSearch messages
+// (XMsgStartIORequest, app 0xFB). On Xbox LIVE a host advertised a session and
+// the searcher got back its XSESSION_INFO; here two instances rendezvous
+// through a shared registry file. The host writes its XSESSION_INFO (which
+// carries its XNADDR -> IP); the searcher returns it as one search result, and
+// the game then resolves the host via XNetXnAddrToInAddr and connects over UDP.
+// Pros imports no XNetRegisterKey, so no secure-key association is needed.
+//----------------------------------------------------------------------------
+
+namespace {
+
+// XGI session messages (XMsgStartIORequest message ids).
+constexpr uint32_t kXgiSessionCreate = 0x000B0010;
+constexpr uint32_t kXgiSessionSearch = 0x000B0016;
+constexpr uint32_t kXsessionCreateHost = 0x00000001;  // XSESSION_CREATE_HOST
+
+// XSESSION_INFO = XNKID[8] + XNADDR[36] + XNKEY[16] = 60 bytes.
+constexpr uint32_t kSessionInfoSize = 60;
+// XSESSION_SEARCHRESULT = XSESSION_INFO[60] + 6 x u32 (slot counts, props) = 84.
+constexpr uint32_t kSearchResultSize = 84;
+
+struct HostRecord {
+  uint32_t magic;       // 'BHm1'
+  uint32_t pid;         // advertising process
+  uint64_t stamp;       // GetTickCount64 at write (process-shared freshness)
+  uint8_t info[kSessionInfoSize];  // XSESSION_INFO, guest bytes as advertised
+  uint32_t open_public;
+  uint32_t open_private;
+};
+constexpr uint32_t kHostMagic = 0x42486D31;  // 'BHm1'
+constexpr uint64_t kHostFreshMs = 120000;    // 2 minutes
+
+// One file per instance (named by pid) in a shared directory, so two processes
+// never read-modify-write the same file (that races and clobbers entries).
+std::string RegistryDir() {
+#if defined(_WIN32)
+  char tmp[MAX_PATH];
+  DWORD n = GetTempPathA(MAX_PATH, tmp);
+  std::string dir = (n > 0 && n < MAX_PATH) ? std::string(tmp, n) : std::string(".\\");
+  dir += "bh_online\\";
+#else
+  std::string dir = "/tmp/bh_online/";
+#endif
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  return dir;
+}
+
+uint32_t SelfPid() {
+#if defined(_WIN32)
+  return GetCurrentProcessId();
+#else
+  return (uint32_t)getpid();
+#endif
+}
+uint64_t NowMs() {
+#if defined(_WIN32)
+  return GetTickCount64();
+#else
+  return 0;
+#endif
+}
+
+bool Fresh(const HostRecord& r, uint64_t now) {
+  return now >= r.stamp && now - r.stamp <= kHostFreshMs;
+}
+
+std::string SelfFile() {
+  return RegistryDir() + "bh_online_" + std::to_string(SelfPid()) + ".reg";
+}
+
+// Advertise/refresh THIS instance's session in its own file (no cross-process
+// write races). Quick Match has both sides advertise and both search.
+void WriteHostRecord(const uint8_t* info, uint32_t open_pub, uint32_t open_priv) {
+  HostRecord rec{};
+  rec.magic = kHostMagic;
+  rec.pid = SelfPid();
+  rec.stamp = NowMs();
+  std::memcpy(rec.info, info, kSessionInfoSize);
+  rec.open_public = open_pub;
+  rec.open_private = open_priv;
+  if (FILE* f = std::fopen(SelfFile().c_str(), "wb")) {
+    std::fwrite(&rec, sizeof(rec), 1, f);
+    std::fclose(f);
+    REXLOG_INFO("[bhnet] advertised host session (pid {})", rec.pid);
+  }
+}
+
+// Returns true and fills `rec` with a fresh session from ANOTHER instance,
+// scanning every per-instance file in the registry directory.
+bool ReadHostRecord(HostRecord& rec) {
+  const uint32_t self = SelfPid();
+  const uint64_t now = NowMs();
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(RegistryDir(), ec)) {
+    if (ec) break;
+    if (!entry.is_regular_file() || entry.path().extension() != ".reg") continue;
+    FILE* f = std::fopen(entry.path().string().c_str(), "rb");
+    if (!f) continue;
+    HostRecord r;
+    size_t got = std::fread(&r, 1, sizeof(r), f);
+    std::fclose(f);
+    if (got != sizeof(r) || r.magic != kHostMagic || r.pid == self) continue;
+    if (!Fresh(r, now)) continue;
+    rec = r;
+    return true;
+  }
+  return false;
+}
+
+// Handle an XGI session message by (host) advertising or (search) returning a
+// peer. Returns true if we filled the buffer (the SDK dispatch then just
+// completes the overlapped). `buf` points at the guest message buffer.
+bool HandleXgiMessage(uint32_t message, uint8_t* base, uint32_t buffer) {
+  if (!Online() || !buffer) return false;
+  uint8_t* buf = base + buffer;
+
+  if (message == kXgiSessionCreate) {
+    uint32_t flags = LoadBE32(buf + 4);
+    uint32_t session_info_ptr = LoadBE32(buf + 20);
+    if (!(flags & kXsessionCreateHost) || !session_info_ptr) return false;
+    // Build/overwrite the host's XSESSION_INFO: a nominal session id/key and
+    // our real XNADDR so searchers can resolve us.
+    uint8_t* info = base + session_info_ptr;
+    std::memset(info, 0, kSessionInfoSize);
+    // XNKID (8): mark as a valid online (non-system-link) session id.
+    info[0] = 0x01;
+    StoreBE32(info + 4, State().local_ip);
+    FillXnAddr(*reinterpret_cast<XnAddr*>(info + 8), State().local_ip);  // hostAddress
+    // keyExchangeKey (16) left as a fixed pattern; unused without XNetRegisterKey.
+    std::memset(info + 44, 0x5A, 16);
+    uint32_t open_pub = LoadBE32(buf + 8);   // num_slots_public
+    uint32_t open_priv = LoadBE32(buf + 12);  // num_slots_private
+    WriteHostRecord(info, open_pub, open_priv);
+    return true;
+  }
+
+  if (message == kXgiSessionSearch) {
+    uint32_t results_buffer_size = LoadBE32(buf + 24);
+    uint32_t search_results_ptr = LoadBE32(buf + 28);
+    if (!search_results_ptr) return false;
+    HostRecord rec;
+    if (!ReadHostRecord(rec)) {
+      BHNET_LOG("XSessionSearch: no host advertised yet");
+      return false;  // nothing to return; let the search come back empty
+    }
+    // Need room for header (8) + one result (84).
+    if (results_buffer_size && results_buffer_size < 8 + kSearchResultSize) return false;
+    uint8_t* out = base + search_results_ptr;
+    // XSESSION_SEARCHRESULT_HEADER { u32 count; u32 pResults }
+    StoreBE32(out + 0, 1);
+    StoreBE32(out + 4, search_results_ptr + 8);
+    uint8_t* result = out + 8;
+    std::memset(result, 0, kSearchResultSize);
+    std::memcpy(result + 0, rec.info, kSessionInfoSize);  // XSESSION_INFO
+    StoreBE32(result + 60, rec.open_public);              // dwOpenPublicSlots
+    StoreBE32(result + 64, rec.open_private);             // dwOpenPrivateSlots
+    StoreBE32(result + 68, 0);                            // dwFilledPublicSlots
+    StoreBE32(result + 72, 1);                            // dwFilledPrivateSlots (host)
+    StoreBE32(result + 76, 0);                            // cProperties
+    StoreBE32(result + 80, 0);                            // pProperties
+    REXLOG_INFO("[bhnet] XSessionSearch -> returning host session (pid {})", rec.pid);
+    return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+// Matchmaking rides on the XGI session messages. We pre-fill the result buffer,
+// then forward to the SDK dispatch (which completes the overlapped).
+extern "C" REX_FUNC(__imp__XMsgStartIORequest) {
+  BHNET_ORIGINAL(__imp__XMsgStartIORequest);
+  // r3=app r4=message r5=overlapped r6=buffer r7=length
+  HandleXgiMessage(ctx.r4.u32, base, ctx.r6.u32);
+  original(ctx, base);
+}
+
+extern "C" REX_FUNC(__imp__XMsgInProcessCall) {
+  BHNET_ORIGINAL(__imp__XMsgInProcessCall);
+  // r3=app r4=message r5=buffer(param1) r6=param2
+  HandleXgiMessage(ctx.r4.u32, base, ctx.r5.u32);
+  original(ctx, base);
 }
