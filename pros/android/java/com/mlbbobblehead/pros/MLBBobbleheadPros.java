@@ -63,6 +63,13 @@ public class MLBBobbleheadPros extends SDLActivity {
         // Adreno drivers report performance hints (VKDBGUTILWARN003) through the
         // Vulkan debug channel thousands of times a second; logging them slows the game.
         put(flags, "--vulkan_log_debug_messages=false");
+        // Mobile GPUs have no fragment shader interlock, so render targets are emulated as
+        // host render targets, which hand EDRAM ranges between targets using each draw's
+        // estimated extent. Pros' depth/stencil-only passes at EDRAM base 0 have no viewport,
+        // so without running their vertex shaders on the CPU the estimate is the whole
+        // target and they "take over" the title's color tiles; the color resolve then copies
+        // the depth buffer and the title screen is black. (Same on PC with the rtv path.)
+        put(flags, "--execute_unclipped_draw_vs_on_cpu=true");
 
         File extra = new File(base, "args.txt");
         if (extra.isFile()) {
