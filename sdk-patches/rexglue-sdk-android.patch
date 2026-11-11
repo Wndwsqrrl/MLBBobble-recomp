@@ -143,6 +143,85 @@ index 50638d6..3b9040c 100644
  
  namespace rex {
  namespace ui {
+diff --git a/resources/templates/codegen/pch_h.inja b/resources/templates/codegen/pch_h.inja
+index 68274d2..a127b25 100644
+--- a/resources/templates/codegen/pch_h.inja
++++ b/resources/templates/codegen/pch_h.inja
+@@ -262,6 +262,19 @@ extern PPCFuncMapping PPCFuncMappings[];
+ 
+ #define REX_QUERY_TIMEBASE() rex::chrono::Clock::QueryGuestTickCount()
+ 
++// PowerPC memory barriers (sync / lwsync / eieio). The Xbox 360 CPU is weakly ordered and
++// guest code relies on these to hand data between threads. arm64 is weakly ordered too, so
++// there they must be real fences; x86 is strongly ordered, so they stay empty there.
++#if defined(__aarch64__) || defined(_M_ARM64)
++#define REX_PPC_SYNC() __atomic_thread_fence(__ATOMIC_SEQ_CST)
++#define REX_PPC_LWSYNC() __atomic_thread_fence(__ATOMIC_ACQ_REL)
++#define REX_PPC_EIEIO() __atomic_thread_fence(__ATOMIC_RELEASE)
++#else
++#define REX_PPC_SYNC() ((void)0)
++#define REX_PPC_LWSYNC() ((void)0)
++#define REX_PPC_EIEIO() ((void)0)
++#endif
++
+ //=============================================================================
+ // Setjmp/Longjmp
+ //=============================================================================
+diff --git a/resources/templates/test/ppc_config_h.inja b/resources/templates/test/ppc_config_h.inja
+index 0c334f8..b6027c9 100644
+--- a/resources/templates/test/ppc_config_h.inja
++++ b/resources/templates/test/ppc_config_h.inja
+@@ -119,6 +119,17 @@
+ 
+ #define REX_QUERY_TIMEBASE() rex::chrono::Clock::QueryGuestTickCount()
+ 
++// PowerPC memory barriers: real fences on weakly ordered arm64, empty on x86 (see pch_h.inja).
++#if defined(__aarch64__) || defined(_M_ARM64)
++#define REX_PPC_SYNC() __atomic_thread_fence(__ATOMIC_SEQ_CST)
++#define REX_PPC_LWSYNC() __atomic_thread_fence(__ATOMIC_ACQ_REL)
++#define REX_PPC_EIEIO() __atomic_thread_fence(__ATOMIC_RELEASE)
++#else
++#define REX_PPC_SYNC() ((void)0)
++#define REX_PPC_LWSYNC() ((void)0)
++#define REX_PPC_EIEIO() ((void)0)
++#endif
++
+ //=============================================================================
+ // Setjmp/Longjmp
+ //=============================================================================
+diff --git a/src/codegen/builders/system.cpp b/src/codegen/builders/system.cpp
+index b2d70f5..ccd7a47 100644
+--- a/src/codegen/builders/system.cpp
++++ b/src/codegen/builders/system.cpp
+@@ -30,21 +30,22 @@ bool build_attn(BuilderContext& ctx) {
+   return true;
+ }
+ 
++// Memory barriers: emitted as macros the generated header defines per target (see pch_h.inja):
++// real fences on weakly ordered hosts (arm64), nothing on x86, whose strong ordering already
++// provides what the guest asks for.
+ bool build_sync(BuilderContext& ctx) {
+-  // Memory barrier, x86 has strong ordering so this is a no-op
+-  (void)ctx;
++  ctx.println("\tREX_PPC_SYNC();");
+   return true;
+ }
+ 
+ bool build_lwsync(BuilderContext& ctx) {
+-  // Lightweight memory barrier, x86 has strong ordering so this is a no-op
+-  (void)ctx;
++  ctx.println("\tREX_PPC_LWSYNC();");
+   return true;
+ }
+ 
+ bool build_eieio(BuilderContext& ctx) {
+-  // Enforce in-order execution of I/O, x86 has strong ordering so this is a no-op
+-  (void)ctx;
++  // Enforce in-order execution of I/O (store ordering)
++  ctx.println("\tREX_PPC_EIEIO();");
+   return true;
+ }
+ 
 diff --git a/src/core/CMakeLists.txt b/src/core/CMakeLists.txt
 index 1ddafd0..866a494 100644
 --- a/src/core/CMakeLists.txt
@@ -517,6 +596,53 @@ index 9ac8d15..82147ad 100644
          auto native_mutex = static_cast<pthread_mutex_t*>(handles[i]->mutex_.native_handle());
          int result = pthread_mutex_trylock(native_mutex);
          if (result == 0 || result == EOWNERDEAD) {
+diff --git a/src/system/gpu_plugin_loader.cpp b/src/system/gpu_plugin_loader.cpp
+index 754fa13..d2f58e4 100644
+--- a/src/system/gpu_plugin_loader.cpp
++++ b/src/system/gpu_plugin_loader.cpp
+@@ -22,6 +22,10 @@
+ #include <rex/platform.h>
+ #include <rex/platform/dynlib.h>
+ 
++#if REX_PLATFORM_ANDROID
++#include <dlfcn.h>
++#endif
++
+ namespace rex::system {
+ 
+ namespace {
+@@ -55,6 +59,13 @@ std::vector<platform::DynamicLibrary>& LoadedPlugins() {
+ }  // namespace
+ 
+ std::unique_ptr<IGraphicsSystem> LoadGpuPlugin(std::string_view name, std::string_view backend) {
++#if REX_PLATFORM_ANDROID
++  // An Android app runs inside the system's app_process, so the "executable
++  // folder" is /system/bin. The plugin ships in the APK next to the runtime; a
++  // bare file name makes the linker search the app's own native library path
++  // (whether the libraries were extracted or are mapped straight from the APK).
++  std::filesystem::path path = PluginFileName(name);
++#else
+   auto path = rex::filesystem::GetExecutableFolder() / PluginFileName(name);
+   if (!std::filesystem::exists(path)) {
+     REXSYS_ERROR(
+@@ -63,10 +74,17 @@ std::unique_ptr<IGraphicsSystem> LoadGpuPlugin(std::string_view name, std::strin
+         name, path.string(), name);
+     return nullptr;
+   }
++#endif
+ 
+   platform::DynamicLibrary library;
+   if (!library.Load(path, platform::SymbolResolution::kImmediate)) {
++#if REX_PLATFORM_ANDROID
++    const char* why = dlerror();
++    REXSYS_ERROR("GPU plugin '{}' failed to load: {} ({})", name, path.string(),
++                 why ? why : "no linker message");
++#else
+     REXSYS_ERROR("GPU plugin '{}' failed to load: {}", name, path.string());
++#endif
+     return nullptr;
+   }
+ 
 diff --git a/src/ui/CMakeLists.txt b/src/ui/CMakeLists.txt
 index 5bd3dc5..9314f1f 100644
 --- a/src/ui/CMakeLists.txt
