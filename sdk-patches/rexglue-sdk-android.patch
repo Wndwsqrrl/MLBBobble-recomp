@@ -564,7 +564,7 @@ index b52bf39..2cdcd55 100644
  
  namespace rex {
 diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
-index 9ac8d15..82147ad 100644
+index 9ac8d15..b2c04ab 100644
 --- a/src/core/threading_posix.cpp
 +++ b/src/core/threading_posix.cpp
 @@ -270,8 +270,9 @@ static sem_t* RexCreateAnonymousSemaphore() {
@@ -596,6 +596,51 @@ index 9ac8d15..82147ad 100644
          auto native_mutex = static_cast<pthread_mutex_t*>(handles[i]->mutex_.native_handle());
          int result = pthread_mutex_trylock(native_mutex);
          if (result == 0 || result == EOWNERDEAD) {
+@@ -1315,7 +1316,7 @@ class PosixTimer : public PosixConditionHandle<Timer> {
+   }
+   bool SetOnceAt(WClock_::time_point due_time,
+                  std::function<void()> opt_callback = nullptr) override {
+-    return SetOnceAt(std::chrono::clock_cast<GClock_>(due_time), std::move(opt_callback));
++    return SetOnceAt(ToSteady(due_time), std::move(opt_callback));
+   };
+   bool SetOnceAt(GClock_::time_point due_time,
+                  std::function<void()> opt_callback = nullptr) override {
+@@ -1329,8 +1330,7 @@ class PosixTimer : public PosixConditionHandle<Timer> {
+   }
+   bool SetRepeatingAt(WClock_::time_point due_time, std::chrono::milliseconds period,
+                       std::function<void()> opt_callback = nullptr) override {
+-    return SetRepeatingAt(std::chrono::clock_cast<GClock_>(due_time), period,
+-                          std::move(opt_callback));
++    return SetRepeatingAt(ToSteady(due_time), period, std::move(opt_callback));
+   }
+   bool SetRepeatingAt(GClock_::time_point due_time, std::chrono::milliseconds period,
+                       std::function<void()> opt_callback = nullptr) override {
+@@ -1341,6 +1341,25 @@ class PosixTimer : public PosixConditionHandle<Timer> {
+     handle_.Cancel();
+     return true;
+   }
++
++ private:
++  // Absolute NT time -> steady_clock. Guests pass absolute due times far from now (an
++  // absolute time of 0, i.e. 1601, means "start immediately"), and converting such a
++  // distance from 100 ns ticks into steady_clock's nanoseconds overflows int64 and wraps
++  // into the far future, so the timer never fires. Decide past/future in NT ticks first.
++  static GClock_::time_point ToSteady(WClock_::time_point due_time) {
++    const auto now = WClock_::now();
++    if (due_time <= now) {
++      return GClock_::now();  // already due
++    }
++    // ~100 years: far beyond any real timer, well inside steady_clock's range.
++    constexpr auto kMaxAhead = std::chrono::duration_cast<rex::chrono::hundrednanoseconds>(
++        std::chrono::hours(24 * 365 * 100));
++    if (due_time - now > kMaxAhead) {
++      return GClock_::now() + std::chrono::duration_cast<GClock_::duration>(kMaxAhead);
++    }
++    return std::chrono::clock_cast<GClock_>(due_time);
++  }
+ };
+ 
+ std::unique_ptr<Timer> Timer::CreateManualResetTimer() {
 diff --git a/src/system/gpu_plugin_loader.cpp b/src/system/gpu_plugin_loader.cpp
 index 754fa13..d2f58e4 100644
 --- a/src/system/gpu_plugin_loader.cpp

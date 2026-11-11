@@ -57,7 +57,12 @@ unchanged. Stock v0.10.0 already contains most of Xenia's Android code paths
   which Android blocks for current apps); `memory_posix.cpp` includes it.
 - `src/core/filesystem_android.cpp` — the declared `content://` helpers (opening
   one reports "not supported"; the app uses plain file paths).
-- `src/core/threading_posix.cpp` — no robust mutexes on Android (as on macOS).
+- `src/core/threading_posix.cpp` — no robust mutexes on Android (as on macOS); and
+  POSIX timers no longer overflow on absolute due times far from now. Pros arms a
+  repeating 5 ms timer with due time 0 (1601, "start now"); converting that distance
+  from 100 ns ticks to `steady_clock` nanoseconds overflowed int64, so the timer
+  never fired and the sound loader waited forever at "Please wait". Past due times
+  now mean "now" (affects every POSIX build, not just Android).
 - `include/rex/chrono/chrono.h` — the NDK's libc++ lacks `clock_time_conversion`
   (same fallback as macOS).
 - `src/ui/windowed_app_main_sdl.cpp` — export `SDL_main` (SDL's activity calls it).
