@@ -564,10 +564,34 @@ index b52bf39..2cdcd55 100644
  
  namespace rex {
 diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
-index 9ac8d15..b2c04ab 100644
+index 9ac8d15..0686ee1 100644
 --- a/src/core/threading_posix.cpp
 +++ b/src/core/threading_posix.cpp
-@@ -270,8 +270,9 @@ static sem_t* RexCreateAnonymousSemaphore() {
+@@ -267,11 +267,33 @@ static sem_t* RexCreateAnonymousSemaphore() {
+ }
+ #endif  // __APPLE__
+ 
++// Shared wake-up for PosixConditionBase::WaitMultiple. A multi-object wait cannot sleep on
++// any single object's condition variable, so every operation that can make an object
++// signaled (event set, semaphore/mutant release, timer fire, thread exit) also notifies this
++// one condition variable, and WaitMultiple sleeps on it instead of polling. The waiter count
++// lets signalers skip the shared mutex entirely when nobody is in a multi-wait.
++namespace {
++std::atomic<int> g_multi_waiters{0};
++std::mutex g_multi_wait_mutex;
++std::condition_variable g_multi_wait_cv;
++}  // namespace
++
++// Called after an object's state changed (may be called with that object's mutex held:
++// WaitMultiple only ever try-locks object mutexes while holding g_multi_wait_mutex).
++inline void NotifyMultiWaiters() {
++  if (g_multi_waiters.load() == 0) {
++    return;
++  }
++  std::lock_guard<std::mutex> lock(g_multi_wait_mutex);
++  g_multi_wait_cv.notify_all();
++}
++
  class PosixConditionBase {
   public:
    PosixConditionBase() {
@@ -578,7 +602,7 @@ index 9ac8d15..b2c04ab 100644
      pthread_mutexattr_t attr;
      if (pthread_mutexattr_init(&attr) == 0) {
        if (pthread_mutexattr_setrobust(&attr, PTHREAD_MUTEX_ROBUST) == 0) {
-@@ -290,7 +291,7 @@ class PosixConditionBase {
+@@ -290,7 +312,7 @@ class PosixConditionBase {
    WaitResult Wait(std::chrono::milliseconds timeout) {
      bool executed;
      auto predicate = [this] { return this->signaled(); };
@@ -587,8 +611,30 @@ index 9ac8d15..b2c04ab 100644
      auto native_mutex = static_cast<pthread_mutex_t*>(mutex_.native_handle());
      int lock_result = pthread_mutex_lock(native_mutex);
      if (lock_result == EOWNERDEAD) {
-@@ -344,7 +345,7 @@ class PosixConditionBase {
-       locks.reserve(handles.size());
+@@ -335,16 +357,27 @@ class PosixConditionBase {
+                         ? std::chrono::steady_clock::time_point::max()
+                         : start_time + timeout;
+ 
++    // Sleep on the shared wake-up (see NotifyMultiWaiters) rather than polling: the old
++    // loop napped for 1 ms at most (0 when under 1 ms remained) and re-checked, which kept
++    // a waiting thread busy on a core. Register first so no signal after our check is missed.
++    g_multi_waiters.fetch_add(1);
++    struct LeaveMultiWait {
++      ~LeaveMultiWait() { g_multi_waiters.fetch_sub(1); }
++    } leave_multi_wait;
++    std::unique_lock<std::mutex> multi_lock(g_multi_wait_mutex);
++
++    std::vector<std::unique_lock<std::mutex>> locks;
++    locks.reserve(handles.size());
++
+     while (true) {
+       size_t first_signaled = std::numeric_limits<size_t>::max();
+       bool condition_met = false;
+       bool all_locked = true;
+ 
+-      std::vector<std::unique_lock<std::mutex>> locks;
+-      locks.reserve(handles.size());
++      locks.clear();
  
        for (size_t i = 0; i < handles.size(); ++i) {
 -#if REX_PLATFORM_LINUX
@@ -596,7 +642,80 @@ index 9ac8d15..b2c04ab 100644
          auto native_mutex = static_cast<pthread_mutex_t*>(handles[i]->mutex_.native_handle());
          int result = pthread_mutex_trylock(native_mutex);
          if (result == 0 || result == EOWNERDEAD) {
-@@ -1315,7 +1316,7 @@ class PosixTimer : public PosixConditionHandle<Timer> {
+@@ -366,8 +399,13 @@ class PosixConditionBase {
+       }
+ 
+       if (!all_locked) {
++        // Another thread holds one of the objects right now (most likely signaling it, and it
++        // will notify us); retry shortly either way.
+         locks.clear();
+-        std::this_thread::yield();
++        if (std::chrono::steady_clock::now() >= end_time) {
++          return std::make_pair<WaitResult, size_t>(WaitResult::kTimeout, 0);
++        }
++        g_multi_wait_cv.wait_for(multi_lock, std::chrono::microseconds(200));
+         continue;
+       }
+ 
+@@ -411,12 +449,12 @@ class PosixConditionBase {
+         return std::make_pair<WaitResult, size_t>(WaitResult::kTimeout, 0);
+       }
+ 
+-      if (timeout == std::chrono::milliseconds::max()) {
+-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
++      // Nothing signaled yet: sleep until some object changes state or the timeout passes.
++      // Spurious wakeups just re-check.
++      if (end_time == std::chrono::steady_clock::time_point::max()) {
++        g_multi_wait_cv.wait(multi_lock);
+       } else {
+-        auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - now);
+-        auto sleep_time = std::min(remaining, std::chrono::milliseconds(1));
+-        std::this_thread::sleep_for(sleep_time);
++        g_multi_wait_cv.wait_until(multi_lock, end_time);
+       }
+     }
+   }
+@@ -450,6 +488,7 @@ class PosixCondition<Event> : public PosixConditionBase {
+     auto lock = std::unique_lock<std::mutex>(mutex_);
+     signal_ = true;
+     cond_.notify_all();
++    NotifyMultiWaiters();
+     return true;
+   }
+ 
+@@ -487,6 +526,7 @@ class PosixCondition<Semaphore> : public PosixConditionBase {
+     }
+     count_ += release_count;
+     cond_.notify_all();
++    NotifyMultiWaiters();
+     return true;
+   }
+ 
+@@ -519,6 +559,7 @@ class PosixCondition<Mutant> : public PosixConditionBase {
+       // Free to be acquired by another thread
+       if (count_ == 0) {
+         cond_.notify_all();
++        NotifyMultiWaiters();
+       }
+       return true;
+     }
+@@ -551,6 +592,7 @@ class PosixCondition<Timer> : public PosixConditionBase {
+     std::lock_guard<std::mutex> lock(mutex_);
+     signal_ = true;
+     cond_.notify_all();
++    NotifyMultiWaiters();
+     return true;
+   }
+ 
+@@ -979,6 +1021,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+       exit_code_ = exit_code;
+       signaled_ = true;
+       cond_.notify_all();
++      NotifyMultiWaiters();
+     }
+     if (is_current_thread) {
+       pthread_exit(reinterpret_cast<void*>(exit_code));
+@@ -1315,7 +1358,7 @@ class PosixTimer : public PosixConditionHandle<Timer> {
    }
    bool SetOnceAt(WClock_::time_point due_time,
                   std::function<void()> opt_callback = nullptr) override {
@@ -605,7 +724,7 @@ index 9ac8d15..b2c04ab 100644
    };
    bool SetOnceAt(GClock_::time_point due_time,
                   std::function<void()> opt_callback = nullptr) override {
-@@ -1329,8 +1330,7 @@ class PosixTimer : public PosixConditionHandle<Timer> {
+@@ -1329,8 +1372,7 @@ class PosixTimer : public PosixConditionHandle<Timer> {
    }
    bool SetRepeatingAt(WClock_::time_point due_time, std::chrono::milliseconds period,
                        std::function<void()> opt_callback = nullptr) override {
@@ -615,7 +734,7 @@ index 9ac8d15..b2c04ab 100644
    }
    bool SetRepeatingAt(GClock_::time_point due_time, std::chrono::milliseconds period,
                        std::function<void()> opt_callback = nullptr) override {
-@@ -1341,6 +1341,25 @@ class PosixTimer : public PosixConditionHandle<Timer> {
+@@ -1341,6 +1383,25 @@ class PosixTimer : public PosixConditionHandle<Timer> {
      handle_.Cancel();
      return true;
    }
@@ -641,6 +760,14 @@ index 9ac8d15..b2c04ab 100644
  };
  
  std::unique_ptr<Timer> Timer::CreateManualResetTimer() {
+@@ -1449,6 +1510,7 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
+     thread->handle_.exit_code_ = 0;
+     thread->handle_.signaled_ = true;
+     thread->handle_.cond_.notify_all();
++    NotifyMultiWaiters();
+   }
+ 
+   current_thread_ = nullptr;
 diff --git a/src/system/gpu_plugin_loader.cpp b/src/system/gpu_plugin_loader.cpp
 index 754fa13..d2f58e4 100644
 --- a/src/system/gpu_plugin_loader.cpp

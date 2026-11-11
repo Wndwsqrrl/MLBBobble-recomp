@@ -62,7 +62,12 @@ unchanged. Stock v0.10.0 already contains most of Xenia's Android code paths
   repeating 5 ms timer with due time 0 (1601, "start now"); converting that distance
   from 100 ns ticks to `steady_clock` nanoseconds overflowed int64, so the timer
   never fired and the sound loader waited forever at "Please wait". Past due times
-  now mean "now" (affects every POSIX build, not just Android).
+  now mean "now" (affects every POSIX build, not just Android). And `WaitMultiple`
+  now blocks instead of polling: alertable waits run in 1 ms slices, and inside a
+  slice the old loop slept `duration_cast<milliseconds>(<1 ms)` = 0, i.e. spun for
+  the whole slice. The audio worker sat at ~80% of a core because of it (now ~10%).
+  Signals (event/semaphore/mutant/timer/thread exit) wake one shared condition
+  variable that multi-object waiters sleep on.
 - `include/rex/chrono/chrono.h` — the NDK's libc++ lacks `clock_time_conversion`
   (same fallback as macOS).
 - `src/ui/windowed_app_main_sdl.cpp` — export `SDL_main` (SDL's activity calls it).
