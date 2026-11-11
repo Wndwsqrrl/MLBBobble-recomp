@@ -75,6 +75,11 @@ unchanged. Stock v0.10.0 already contains most of Xenia's Android code paths
   `REX_DEFINE_APP` (Xenia's Android build kept several apps in one library).
 - `src/system/gpu_plugin_loader.cpp` — on Android load the GPU plugin by file
   name (the app's own library path); the "executable folder" there is /system/bin.
+- `src/ui/vulkan/vulkan_presenter.cpp` — remember which swapchain format the final
+  output pipeline was built for. It was never stored, so every paint saw a "format
+  changed", waited for the GPU and recompiled the pipeline; on Adreno that took ~85%
+  of the UI thread and froze the game at the pre-game "VS" screen. (Affects every
+  Vulkan build; the Windows build uses D3D12 so it never showed there.)
 - `src/codegen/builders/system.cpp`, `resources/templates/*/…inja` — PowerPC
   `sync`/`lwsync`/`eieio` were dropped as "x86 doesn't need them". They are now
   emitted as `REX_PPC_SYNC/LWSYNC/EIEIO()`, real fences on arm64 and empty on x86
