@@ -12,8 +12,11 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.0",
-    [switch]$SkipLauncherBuild
+    [string]$Version = "0.1.1",
+    [switch]$SkipLauncherBuild,
+    # Folders holding each game's built exe, DLLs and .toml (default: the local release builds).
+    [string]$ProsBuild,
+    [string]$BattleBuild
 )
 $ErrorActionPreference = 'Stop'
 
@@ -22,8 +25,10 @@ $RepoRoot     = Split-Path -Parent $InstallerDir
 $Dist         = Join-Path $InstallerDir 'dist'
 $Launcher     = 'MLB Bobblehead Launcher.exe'
 $LauncherExe  = Join-Path $RepoRoot "launcher\$Launcher"
-$ProsBuild    = Join-Path $RepoRoot 'pros\out\build\win-amd64-release'
-$BattleBuild  = Join-Path $RepoRoot 'battle\out\build\win-amd64-release'
+if (-not $ProsBuild)   { $ProsBuild   = Join-Path $RepoRoot 'pros\out\build\win-amd64-release' }
+if (-not $BattleBuild) { $BattleBuild = Join-Path $RepoRoot 'battle\out\build\win-amd64-release' }
+$ProsBuild   = [IO.Path]::GetFullPath($ProsBuild)
+$BattleBuild = [IO.Path]::GetFullPath($BattleBuild)
 
 function Find-ISCC {
     $candidates = @(
@@ -76,7 +81,7 @@ New-Item -ItemType Directory -Force -Path $Dist | Out-Null
 # --- Compile the installer ------------------------------------------------
 $iscc = Find-ISCC
 Write-Host "Compiling installer with $iscc ..." -ForegroundColor Cyan
-& $iscc "/DAppVersion=$Version" (Join-Path $InstallerDir 'MLBBobble.iss')
+& $iscc "/DAppVersion=$Version" "/DProsBuild=$ProsBuild" "/DBattleBuild=$BattleBuild" (Join-Path $InstallerDir 'MLBBobble.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed." }
 
 # --- Build the portable zip ----------------------------------------------

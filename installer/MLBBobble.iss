@@ -8,15 +8,22 @@
 ; Compile:  ISCC.exe MLBBobble.iss  (or run installer\build-installer.ps1)
 
 #define AppName    "MLB Bobblehead Recomp"
-#define AppVersion "0.1.0"
+#ifndef AppVersion
+  #define AppVersion "0.1.1"
+#endif
 #define AppPublisher "MLBBobble-recomp"
 #define AppURL     "https://github.com/Wndwsqrrl/MLBBobble-recomp"
 #define Launcher   "MLB Bobblehead Launcher.exe"
 
 ; SrcRoot is the repo root, relative to this .iss (which lives in installer\).
 #define SrcRoot    "..\"
-#define ProsBuild  SrcRoot + "pros\out\build\win-amd64-release"
-#define BattleBuild SrcRoot + "battle\out\build\win-amd64-release"
+; Both can be passed in (/DProsBuild=... /DBattleBuild=...) to package other builds.
+#ifndef ProsBuild
+  #define ProsBuild  SrcRoot + "pros\out\build\win-amd64-release"
+#endif
+#ifndef BattleBuild
+  #define BattleBuild SrcRoot + "battle\out\build\win-amd64-release"
+#endif
 
 [Setup]
 AppId={{E770C84E-0D51-4FC8-AD4C-0D4AEC93E7F3}
