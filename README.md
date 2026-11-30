@@ -9,6 +9,8 @@
 [![Downloads](https://img.shields.io/github/downloads/Wndwsqrrl/MLBBobble-recomp/total?style=for-the-badge&label=downloads&color=6d4bd6)](https://github.com/Wndwsqrrl/MLBBobble-recomp/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6d4bd6?style=for-the-badge)](LICENSE)
 
+<a href="https://recomplauncher.com/game/mlbbobble-recomp"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 Native Windows PC ports of the two Xbox 360 **MLB Bobblehead** games, made by **static
 recompilation** with [ReXGlue](#acknowledgements): the original PowerPC game code is translated
 ahead of time into C++ and compiled into a native x64 program that runs on a Xenia-derived
@@ -113,6 +115,7 @@ The launcher (`MLB Bobblehead Launcher.exe`) ties both games together:
 
 - **Game cards** with box art, greyed out until a game is set up. The Start menu shortcuts
   run `--play pros` / `--play battle`, which start that game directly once it is set up.
+  Add `--game <folder>` to use another game folder for that start only.
 - **Setup:** locate each game's folder, with the version check described above.
 - **Options:** V-Sync, keyboard controls, fullscreen and resolution (720p, 1080p, 1440p or 4K;
   a preset above your screen's resolution renders higher and scales down for a sharper image).

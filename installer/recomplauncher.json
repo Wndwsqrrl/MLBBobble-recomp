@@ -1,0 +1,47 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "MLB Bobblehead Recomp",
+  "repo": "Wndwsqrrl/MLBBobble-recomp",
+  "inputs": [
+    {
+      "id": "pros",
+      "label": "Your extracted MLB Bobblehead Pros (Xbox Live Arcade, World) folder, the one with default.xex.",
+      "formats": [{ "type": "folder" }],
+      "check": { "ids": ["58410B7B"] }
+    },
+    {
+      "id": "battle",
+      "label": "Your extracted MLB Bobblehead Battle (Xbox Live Arcade, World) folder, the one with default.xex.",
+      "formats": [{ "type": "folder" }],
+      "check": { "ids": ["58410B7C"] }
+    }
+  ],
+  "start": {
+    "program": ["MLB Bobblehead Launcher.exe"]
+  },
+  "games": [
+    {
+      "id": "pros", "name": "MLB Bobblehead Pros", "title_id": "58410B7B",
+      "args": ["--play=pros", "--game={input:pros}"],
+      "inputs": ["pros"],
+      "saves": ["{data}/pros"]
+    },
+    {
+      "id": "battle", "name": "MLB Bobblehead Battle", "title_id": "58410B7C",
+      "args": ["--play=battle", "--game={input:battle}"],
+      "inputs": ["battle"],
+      "saves": ["{data}/battle"]
+    }
+  ],
+  "saves": ["{data}/pros", "{data}/battle"],
+  "folders": {
+    "logs": [{ "path": "{data}/logs" }]
+  },
+  "actions": [
+    { "id": "logs", "label": "Logs", "help": "A log of each session and of the launcher, for bug reports.", "open": "logs" }
+  ],
+  "system": {
+    "windows": { "version": "10" }
+  }
+}

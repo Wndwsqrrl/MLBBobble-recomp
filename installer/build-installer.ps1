@@ -61,7 +61,8 @@ $required = @(
     (Join-Path $InstallerDir 'assets\pros.ico'),
     (Join-Path $InstallerDir 'assets\battle.ico'),
     (Join-Path $RepoRoot 'launcher\art\pros.png'),
-    (Join-Path $RepoRoot 'launcher\art\battle.png')
+    (Join-Path $RepoRoot 'launcher\art\battle.png'),
+    (Join-Path $InstallerDir 'recomplauncher.json')
 )
 $missing = $required | Where-Object { -not (Test-Path $_) }
 if ($missing) {
@@ -85,6 +86,8 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stage, "$stage\pros", "$stage\battle", "$stage\icons", "$stage\art" | Out-Null
 
 Copy-Item $LauncherExe $stage
+# RecompLauncher reads this from the top of the zip, next to the launcher.
+Copy-Item (Join-Path $InstallerDir 'recomplauncher.json') $stage
 Copy-Item (Join-Path $InstallerDir 'assets\pros.ico')   "$stage\icons"
 Copy-Item (Join-Path $InstallerDir 'assets\battle.ico') "$stage\icons"
 Copy-Item (Join-Path $RepoRoot 'launcher\art\pros.png')   "$stage\art"
