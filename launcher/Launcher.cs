@@ -288,7 +288,11 @@ static class SaveRoster {
 
     public static string RootOverride;   // tests only
     static string Root {
-        get { return RootOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "bobbleheadpros"); }
+        get {
+            if (RootOverride != null) return RootOverride;
+            if (RecompLauncher.Data != null) return Path.Combine(RecompLauncher.Data, "pros");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "bobbleheadpros");
+        }
     }
 
     // Every Pros save: <root>\<profile>\58410B7B\00000001\<name>\savedata1
@@ -820,6 +824,18 @@ class OptionsForm : GradientForm {
     }
 }
 
+// Started by RecompLauncher: it passes RECOMPLAUNCHER_DATA, the one folder the games and the
+// launcher write to (each game's saves in <data>\pros or <data>\battle, logs in <data>\logs).
+static class RecompLauncher {
+    public static bool Active { get { return Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1"; } }
+    public static string Data {
+        get {
+            string d = Environment.GetEnvironmentVariable("RECOMPLAUNCHER_DATA");
+            return string.IsNullOrEmpty(d) ? null : d;
+        }
+    }
+}
+
 static class AppInfo {
     public const string Version = "0.1.0";   // keep in step with installer\build-installer.ps1
     public const string IssuesUrl = "https://github.com/Wndwsqrrl/MLBBobble-recomp/issues";
@@ -831,7 +847,11 @@ static class AppInfo {
 static class Logs {
     public static string DirOverride;   // tests only
     public static string Dir {
-        get { return DirOverride ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "bobbleheadpros", "logs"); }
+        get {
+            if (DirOverride != null) return DirOverride;
+            if (RecompLauncher.Data != null) return Path.Combine(RecompLauncher.Data, "logs");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "bobbleheadpros", "logs");
+        }
     }
     public static string LauncherLog { get { return Path.Combine(Dir, "launcher.log"); } }
 
@@ -863,13 +883,20 @@ static class Logs {
 static class GameRun {
     // Starts a game with its data folder and a log file. Returns null on success.
     public static string Start(GameDef g) {
+        Process p;
+        return Start(g, out p);
+    }
+    public static string Start(GameDef g, out Process process) {
+        process = null;
         try {
             string log = Logs.NewGameLog(g.Key);
             string args = "--game_data_root=\"" + g.Data + "\" --log_file=\"" + log + "\"";
+            if (RecompLauncher.Data != null)
+                args += " --user_data_root=\"" + Path.Combine(RecompLauncher.Data, g.Key) + "\"";
             var psi = new ProcessStartInfo(g.Exe, args);
             psi.WorkingDirectory = Path.GetDirectoryName(g.Exe);
             psi.UseShellExecute = true;
-            Process.Start(psi);
+            process = Process.Start(psi);
             Logs.Write("start " + g.Key + ": \"" + g.Exe + "\" " + args);
             return null;
         } catch (Exception ex) {
@@ -1016,14 +1043,31 @@ static class Program {
         // Direct-launch support: `--play pros` / `--play battle` runs that game
         // straight away (used by the installed Start Menu game shortcuts) when it's
         // set up; otherwise it falls through to the launcher so the user can locate it.
-        string playKey = null;
+        // `--game <folder>` uses that game folder for this start only (it is not saved).
+        // Started by RecompLauncher, `--play` waits for the game and exits with its exit code.
+        string playKey = null, gameFolder = null;
         for (int i = 0; i < args.Length; i++) {
             if (args[i] == "--play" && i + 1 < args.Length) playKey = args[i + 1].ToLowerInvariant();
             else if (args[i].StartsWith("--play=")) playKey = args[i].Substring(7).ToLowerInvariant();
+            else if (args[i] == "--game" && i + 1 < args.Length) gameFolder = args[i + 1];
+            else if (args[i].StartsWith("--game=")) gameFolder = args[i].Substring(7);
         }
         if (playKey != null) {
             var pg = games.Find(gg => gg.Key == playKey);
-            if (pg != null && pg.Installed && GameRun.Start(pg) == null) return;
+            if (pg != null && !string.IsNullOrEmpty(gameFolder)) pg.Data = gameFolder;
+            Process running;
+            if (pg != null && pg.Installed && GameRun.Start(pg, out running) == null) {
+                if (RecompLauncher.Active && running != null) {
+                    running.WaitForExit();
+                    Environment.ExitCode = running.ExitCode;
+                }
+                return;
+            }
+            if (RecompLauncher.Active) {
+                Logs.Write("--play " + playKey + " could not start: " + (pg == null ? "unknown game" : "game or game folder missing"));
+                Environment.ExitCode = 2;
+                return;
+            }
             // otherwise fall through to the launcher window
         }
 
