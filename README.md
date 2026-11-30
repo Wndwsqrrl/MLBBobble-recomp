@@ -5,7 +5,7 @@
   <sub>Official <i>MLB Bobblehead Pros</i> artwork © 2011 Konami Digital Entertainment. MLB and team marks are the property of their owners.</sub>
 </p>
 
-[![Download v0.1.0](https://img.shields.io/badge/Download-v0.1.0-6d4bd6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Wndwsqrrl/MLBBobble-recomp/releases/tag/v0.1.0)
+[![Download v0.1.1](https://img.shields.io/badge/Download-v0.1.1-6d4bd6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/Wndwsqrrl/MLBBobble-recomp/releases/tag/v0.1.1)
 [![Downloads](https://img.shields.io/github/downloads/Wndwsqrrl/MLBBobble-recomp/total?style=for-the-badge&label=downloads&color=6d4bd6)](https://github.com/Wndwsqrrl/MLBBobble-recomp/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6d4bd6?style=for-the-badge)](LICENSE)
 
@@ -21,7 +21,7 @@ runtime. No emulator is involved. You supply the game data from your own copy.
 | **MLB Bobblehead Pros** | `58410B7B` | ▶️ Playable: menus to full matches, full version, keyboard or controller |
 | **MLB Bobblehead Battle** | `58410B7C` | ▶️ Playable: menus to full matches · ⚠️ **no audio** ([details](#known-issues)) |
 
-> ⚠️ **v0.1.0 is an early release of the base games** (no roster updates or DLC). Both games
+> ⚠️ **v0.1.1 is an early release of the base games** (no roster updates or DLC). Both games
 > play full matches, but expect rough edges; see [Known issues](#known-issues).
 
 ## Screenshots
@@ -52,7 +52,7 @@ runtime. No emulator is involved. You supply the game data from your own copy.
 
 1. **Get your game files.** Extract your own Xbox 360 copy of each game (see
    [Getting your game files](#getting-your-game-files)).
-2. **Download** `MLB-Bobblehead-Recomp-0.1.0-setup.exe` (or the portable zip) from
+2. **Download** `MLB-Bobblehead-Recomp-0.1.1-setup.exe` (or the portable zip) from
    [Releases](https://github.com/Wndwsqrrl/MLBBobble-recomp/releases) and install it.
 3. **Start MLB Bobblehead Pros or Battle** from the Start menu. The first time, the launcher's
    Setup screen asks you to locate each game's folder (the one containing `default.xex`) and
@@ -192,7 +192,7 @@ csc -target:winexe -out:"MLB Bobblehead Launcher.exe" -r:System.Windows.Forms.dl
 [Inno Setup 6](https://jrsoftware.org/isinfo.php) installed (`winget install JRSoftware.InnoSetup`):
 
 ```powershell
-installer\build-installer.ps1 -Version 0.1.0   # setup.exe, portable zip, SHA256SUMS.txt in installer\dist\
+installer\build-installer.ps1 -Version 0.1.1   # setup.exe, portable zip, SHA256SUMS.txt in installer\dist\
 ```
 
 ## Known issues
@@ -222,7 +222,7 @@ installer\build-installer.ps1 -Version 0.1.0   # setup.exe, portable zip, SHA256
   normal play; keep a copy of that folder if your progress matters to you.
 - **Achievements:** the Achievements screen opens and closes immediately (it is stubbed to
   avoid a freeze), and nothing is tracked.
-- **No updates or DLC in this release.** v0.1.0 plays the base games with their original
+- **No updates or DLC in this release.** v0.1.1 plays the base games with their original
   rosters; the Oct 2011 roster update is not supported yet. The Bobblehead Stars DLC doesn't
   load: the game finds the installed package but never opens it, and the check that decides
   this is in the recompiled code and hasn't been found yet.

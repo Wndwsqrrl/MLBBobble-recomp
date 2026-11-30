@@ -838,7 +838,7 @@ static class RecompLauncher {
 }
 
 static class AppInfo {
-    public const string Version = "0.1.0";   // keep in step with installer\build-installer.ps1
+    public const string Version = "0.1.1";   // keep in step with installer\build-installer.ps1
     public const string IssuesUrl = "https://github.com/Wndwsqrrl/MLBBobble-recomp/issues";
 }
 
