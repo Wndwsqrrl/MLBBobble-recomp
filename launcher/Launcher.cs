@@ -825,7 +825,8 @@ class OptionsForm : GradientForm {
 }
 
 // Started by RecompLauncher: it passes RECOMPLAUNCHER_DATA, the one folder the games and the
-// launcher write to (each game's saves in <data>\pros or <data>\battle, logs in <data>\logs).
+// launcher write to (each game's saves in <data>\pros or <data>\battle, shader caches in
+// <data>\cache, logs in <data>\logs).
 static class RecompLauncher {
     public static bool Active { get { return Environment.GetEnvironmentVariable("RECOMPLAUNCHER") == "1"; } }
     public static string Data {
@@ -892,7 +893,8 @@ static class GameRun {
             string log = Logs.NewGameLog(g.Key);
             string args = "--game_data_root=\"" + g.Data + "\" --log_file=\"" + log + "\"";
             if (RecompLauncher.Data != null)
-                args += " --user_data_root=\"" + Path.Combine(RecompLauncher.Data, g.Key) + "\"";
+                args += " --user_data_root=\"" + Path.Combine(RecompLauncher.Data, g.Key) + "\""
+                      + " --cache_root=\"" + Path.Combine(RecompLauncher.Data, "cache", g.Key) + "\"";
             var psi = new ProcessStartInfo(g.Exe, args);
             psi.WorkingDirectory = Path.GetDirectoryName(g.Exe);
             psi.UseShellExecute = true;
