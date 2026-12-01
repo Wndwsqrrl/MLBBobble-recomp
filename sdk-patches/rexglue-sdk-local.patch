@@ -141,10 +141,82 @@ index 813bb1c..677b312 100644
    if (!assignment_) {
      return X_ERROR_DEVICE_NOT_CONNECTED;
 diff --git a/src/kernel/xam/xam_content.cpp b/src/kernel/xam/xam_content.cpp
-index 1fb1e16..8442b8a 100644
+index 1fb1e16..fac7482 100644
 --- a/src/kernel/xam/xam_content.cpp
 +++ b/src/kernel/xam/xam_content.cpp
-@@ -107,6 +107,18 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
+@@ -17,6 +17,7 @@
+ #include <rex/types.h>
+ #include <rex/string.h>
+ #include <rex/system/kernel_state.h>
++#include <rex/system/thread_state.h>
+ #include <rex/system/xam/content_device.h>
+ #include <rex/system/xenumerator.h>
+ #include <rex/system/xtypes.h>
+@@ -29,11 +30,22 @@ namespace xam {
+ using namespace rex::system;
+ using namespace rex::system::xam;
+ 
++// Narrow a guest display name to ASCII for logging only (non-ASCII -> '?').
++static std::string narrow_u16(const std::u16string& s) {
++  std::string out;
++  out.reserve(s.size());
++  for (char16_t c : s) out.push_back(c < 0x80 ? static_cast<char>(c) : '?');
++  return out;
++}
++
+ u32 XamContentGetLicenseMask_entry(mapped_u32 mask_ptr, mapped_void overlapped_ptr) {
+   // Each bit in the mask represents a granted license. Available licenses
+   // seems to vary from game to game, but most appear to use bit 0 to indicate
+   // if the game is purchased or not.
+-  *mask_ptr = REXCVAR_GET(license_mask);
++  uint32_t mask = REXCVAR_GET(license_mask);
++  *mask_ptr = mask;
++  REXKRNL_DEBUG("XamContentGetLicenseMask: lr={:08X} mask={:08X}",
++                static_cast<uint32_t>(rex::runtime::current_ppc_context()->lr), mask);
+ 
+   if (overlapped_ptr) {
+     REX_KERNEL_STATE()->CompleteOverlappedImmediate(overlapped_ptr.guest_address(),
+@@ -61,6 +73,11 @@ u32 XamContentResolve_entry(u32 user_index, mapped_void content_data_ptr, mapped
+ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_type,
+                                      u32 content_flags, u32 items_per_enumerate,
+                                      mapped_u32 buffer_size_ptr, mapped_u32 handle_out) {
++  REXKRNL_DEBUG(
++      "XamContentCreateEnumerator: lr={:08X} user_index={} device_id={:08X} content_type={:08X} "
++      "content_flags={:08X} items={}",
++      static_cast<uint32_t>(rex::runtime::current_ppc_context()->lr), user_index, device_id,
++      content_type, content_flags, items_per_enumerate);
+   assert_not_null(handle_out);
+ 
+   auto device_info = device_id == 0 ? nullptr : GetDummyDeviceInfo(device_id);
+@@ -90,6 +107,13 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
+     for (const auto& content_data : content_datas) {
+       auto item = e->AppendItem();
+       *item = content_data;
++      REXKRNL_DEBUG(
++          "  enum item: device_id={:08X} content_type={:08X} title_id={:08X} file_name='{}' "
++          "display_name='{}'",
++          static_cast<uint32_t>(content_data.device_id),
++          static_cast<uint32_t>(content_data.content_type.get()),
++          static_cast<uint32_t>(content_data.title_id), content_data.file_name(),
++          narrow_u16(content_data.display_name()));
+     }
+ 
+     // Also enumerate common content (xuid=0)
+@@ -99,6 +123,13 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
+       for (const auto& content_data : common_datas) {
+         auto item = e->AppendItem();
+         *item = content_data;
++        REXKRNL_DEBUG(
++            "  enum item (common): device_id={:08X} content_type={:08X} title_id={:08X} "
++            "file_name='{}' display_name='{}'",
++            static_cast<uint32_t>(content_data.device_id),
++            static_cast<uint32_t>(content_data.content_type.get()),
++            static_cast<uint32_t>(content_data.title_id), content_data.file_name(),
++            narrow_u16(content_data.display_name()));
+       }
+     }
+   }
+@@ -107,6 +138,18 @@ u32 XamContentCreateEnumerator_entry(u32 user_index, u32 device_id, u32 content_
      // TODO(gibbed): disc drive content
    }
  
@@ -163,6 +235,22 @@ index 1fb1e16..8442b8a 100644
    REXKRNL_DEBUG("XamContentCreateEnumerator: added {} items to enumerator", e->item_count());
  
    *handle_out = e->handle();
+@@ -241,6 +284,15 @@ u32 xeXamContentCreate(u32 user_index, mapped_string root_name, mapped_void cont
+ u32 XamContentCreateEx_entry(u32 user_index, mapped_string root_name, mapped_void content_data_ptr,
+                              u32 flags, mapped_u32 disposition_ptr, mapped_u32 license_mask_ptr,
+                              u32 cache_size, u64 content_size, mapped_void overlapped_ptr) {
++  if (const auto* cd = content_data_ptr.as<XCONTENT_DATA*>()) {
++    REXKRNL_DEBUG(
++        "XamContentCreateEx: lr={:08X} user_index={} flags={:08X} root='{}' device_id={:08X} "
++        "content_type={:08X} file_name='{}' display_name='{}'",
++        static_cast<uint32_t>(rex::runtime::current_ppc_context()->lr), user_index, flags,
++        root_name.value(), static_cast<uint32_t>(cd->device_id),
++        static_cast<uint32_t>(cd->content_type.get()), cd->file_name(),
++        narrow_u16(cd->display_name()));
++  }
+   return xeXamContentCreate(user_index, root_name, content_data_ptr, sizeof(XCONTENT_DATA), flags,
+                             disposition_ptr, license_mask_ptr, cache_size, content_size,
+                             overlapped_ptr);
 diff --git a/src/kernel/xam/xam_content_aggregate.cpp b/src/kernel/xam/xam_content_aggregate.cpp
 index de4a527..3f4ac3e 100644
 --- a/src/kernel/xam/xam_content_aggregate.cpp
@@ -218,6 +306,64 @@ index 5a572ce..3cdad7c 100644
  REX_EXPORT_STUB(__imp__XamShowAchievementsUIEx);
  REX_EXPORT_STUB(__imp__XamShowAndWaitForMessageBoxEx);
  REX_EXPORT_STUB(__imp__XamShowAvatarAwardGamesUI);
+diff --git a/src/kernel/xboxkrnl/xboxkrnl_audio.cpp b/src/kernel/xboxkrnl/xboxkrnl_audio.cpp
+index 86e7888..23ed1ee 100644
+--- a/src/kernel/xboxkrnl/xboxkrnl_audio.cpp
++++ b/src/kernel/xboxkrnl/xboxkrnl_audio.cpp
+@@ -19,6 +19,7 @@
+ #include <rex/types.h>
+ #include <rex/runtime.h>
+ #include <rex/system/kernel_state.h>
++#include <rex/system/thread_state.h>
+ #include <rex/system/xtypes.h>
+ 
+ namespace rex::kernel::xboxkrnl {
+@@ -52,8 +53,10 @@ u32 XAudioEnableDucker_entry(u32 unk) {
+ }
+ 
+ u32 XAudioRegisterRenderDriverClient_entry(mapped_u32 callback_ptr, mapped_u32 driver_ptr) {
+-  REXKRNL_DEBUG("XAudioRegisterRenderDriverClient called! callback_ptr={:08X} driver_ptr={:08X}",
+-                callback_ptr.guest_address(), driver_ptr.guest_address());
++  REXKRNL_DEBUG(
++      "XAudioRegisterRenderDriverClient called! lr={:08X} callback_ptr={:08X} driver_ptr={:08X}",
++      static_cast<uint32_t>(rex::runtime::current_ppc_context()->lr), callback_ptr.guest_address(),
++      driver_ptr.guest_address());
+   if (!callback_ptr) {
+     return X_E_INVALIDARG;
+   }
+@@ -91,10 +94,29 @@ u32 XAudioUnregisterRenderDriverClient_entry(mapped_void driver_ptr) {
+ u32 XAudioSubmitRenderDriverFrame_entry(mapped_void driver_ptr, mapped_void samples_ptr) {
+   assert_true((driver_ptr.guest_address() & 0xFFFF0000) == 0x41550000);
+ 
++  // Frame layout matches the render driver: 6 channels x 256 samples of host-endian float.
++  static const uint32_t kFrameSamples = 6 * 256;
+   static uint32_t submit_krnl_count = 0;
+-  if (submit_krnl_count < 10) {
+-    REXKRNL_DEBUG("XAudioSubmitRenderDriverFrame: driver={:08X} samples={:08X}",
+-                  driver_ptr.guest_address(), samples_ptr.guest_address());
++  static bool logged_nonzero = false;
++  {
++    float peak = 0.0f;
++    if (const float* f = samples_ptr.as<float*>()) {
++      for (uint32_t i = 0; i < kFrameSamples; ++i) {
++        float a = f[i] < 0.0f ? -f[i] : f[i];
++        if (a > peak) peak = a;
++      }
++    }
++    if (submit_krnl_count < 10) {
++      REXKRNL_DEBUG(
++          "XAudioSubmitRenderDriverFrame: frame={} driver={:08X} samples={:08X} peak={:.6f}",
++          submit_krnl_count, driver_ptr.guest_address(), samples_ptr.guest_address(), peak);
++    } else if (peak > 0.0f && !logged_nonzero) {
++      logged_nonzero = true;
++      REXKRNL_DEBUG("XAudioSubmitRenderDriverFrame: first non-zero frame={} peak={:.6f}",
++                    submit_krnl_count, peak);
++    } else if ((submit_krnl_count % 500) == 0) {
++      REXKRNL_DEBUG("XAudioSubmitRenderDriverFrame: frame={} peak={:.6f}", submit_krnl_count, peak);
++    }
+     submit_krnl_count++;
+   }
+ 
 diff --git a/src/ui/d3d12/d3d12_provider.cpp b/src/ui/d3d12/d3d12_provider.cpp
 index bf8252b..b58c56c 100644
 --- a/src/ui/d3d12/d3d12_provider.cpp
