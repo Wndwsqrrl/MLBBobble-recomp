@@ -9,7 +9,7 @@
 
 #define AppName    "MLB Bobblehead Recomp"
 #ifndef AppVersion
-  #define AppVersion "0.1.1"
+  #define AppVersion "0.1.2"
 #endif
 #define AppPublisher "MLBBobble-recomp"
 #define AppURL     "https://github.com/Wndwsqrrl/MLBBobble-recomp"

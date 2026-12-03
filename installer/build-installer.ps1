@@ -12,7 +12,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "0.1.1",
+    [string]$Version = "0.1.2",
     [switch]$SkipLauncherBuild,
     # Folders holding each game's built exe, DLLs and .toml (default: the local release builds).
     [string]$ProsBuild,
